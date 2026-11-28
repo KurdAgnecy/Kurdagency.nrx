@@ -7,6 +7,9 @@ const URL_ = process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL;
 const TOK = process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN;
 const DAILY = 100, REW = [1000, 1500, 2000], POINT_REWARD = 30, VER = 4, YEAR = 31536000;
 const DEF_COST = 1542.77, GV = process.env.META_API_VERSION || 'v21.0';
+// TikTok Business internal cost tiers. This is stored for admin profit reports;
+// it is intentionally never shown to customers in the public form.
+const tiktokBusinessUsd = price => Math.max(5, Math.ceil((Math.max(15000, +price) - 5000) / 10000) * 5);
 const SITE_NOTICE = 'site-update-20261123';
 const H = { Authorization: 'Bearer ' + TOK };
 async function rc(...a) { const r = await fetch(URL_, { method: 'POST', headers: H, body: JSON.stringify(a) }); const j = await r.json(); if (j.error) throw new Error(j.error); return j.result; }
@@ -200,9 +203,9 @@ async function handle(b, req) {
     const o = b.o || {}, P = ['fb', 'ig', 'sc', 'tb', 'tp', 'tl'], price = Math.round(+o.price);
     if (!P.includes(o.p) || !(price >= 1000 && price <= 10000000)) return err('bad');
     const ol = 'ol:' + ip; if ((await rc('INCR', ol)) > 8) return err('wait'); await rc('EXPIRE', ol, 60);
-    const id = Date.now().toString(36) + rnd(2), d = day(), meta = o.p === 'fb' || o.p === 'ig', cfg = meta ? (+(await rc('GET', 'cfg:cost')) || DEF_COST) : 0, usd = meta ? +(price / 2000).toFixed(2) : null;
+    const id = Date.now().toString(36) + rnd(2), d = day(), meta = o.p === 'fb' || o.p === 'ig', paid = meta || o.p === 'tb', cfg = paid ? (+(await rc('GET', 'cfg:cost')) || DEF_COST) : 0, usd = meta ? +(price / 2000).toFixed(2) : (o.p === 'tb' ? tiktokBusinessUsd(price) : null);
     const code = meta && /^KA-[A-Z0-9]{6}$/.test(o.code || '') ? o.code : '', owner = meta && b.token ? ((await auth(b.token)) || '') : '';
-    const r = { id, at: Date.now(), p: o.p, pn: S(o.pn, 40), pk: S(o.pk, 80), price, usd, cost: cfg > 0 ? cfg : null, profit: cfg > 0 ? Math.round(price - usd * cfg) : null, pg: S(o.pg, 100), bz: S(o.bz, 100), lk: S(o.lk, 300), tg: S(o.tg, 100), gd: S(o.gd, 30), ag: S(o.ag, 60), dy: meta ? String(Math.min(Math.max(1, parseInt(o.dy) || 1), Math.max(1, Math.floor(price / 4000)))) : S(o.dy, 10), pay: S(o.pay, 20), ref: S(o.ref, 12).replace(/[^A-Za-z0-9]/g, ''), code, owner, st: 'new' };
+    const r = { id, at: Date.now(), p: o.p, pn: S(o.pn, 40), pk: S(o.pk, 80), price, usd, cost: cfg > 0 ? cfg : null, profit: cfg > 0 ? Math.round(price - usd * cfg) : null, pg: S(o.pg, 100), bz: S(o.bz, 100), lk: S(o.lk, 300), tg: S(o.tg, 100), gd: S(o.gd, 30), ag: S(o.ag, 60), dy: meta ? String(Math.min(Math.max(1, parseInt(o.dy) || 1), Math.max(1, Math.floor(price / 4000)))) : S(o.dy, 10), pay: S(o.pay, 20), ref: S(o.ref, 12).replace(/[^A-Za-z0-9]/g, ''), code, owner, st: 'new', autoFin: 1 };
     await rp([['SET', 'ord:' + id, JSON.stringify(r)], ['LPUSH', 'orders', id], ['INCRBY', 'tot:all', price], ['INCR', 'cnt:all'], ['INCRBY', 'tot:d:' + d, price], ['INCR', 'cnt:d:' + d], ['INCRBY', 'tot:p:' + o.p, price]]);
     if (code) await rc('SET', 'oc:' + code, id, 'NX');
     if (owner) {
@@ -262,6 +265,7 @@ async function handle(b, req) {
         if (o.cu != null) { await rp([['DECRBY', 'usdc:d:' + d0, o.cu], ['DECRBY', 'prof:d:' + d0, o.cp || 0], ['DECRBY', 'revc:d:' + d0, o.price]]); o.cu = null; o.cp = null; }
       }
       if (o.st !== st && o.owner && ['ok', 'act', 'fin', 'x', 'ns'].includes(st)) await rp([['LPUSH', 'nt:' + o.owner, JSON.stringify({ at: Date.now(), code: o.code, pg: o.pg, pn: o.pn, st })], ['LTRIM', 'nt:' + o.owner, 0, 49], ['INCR', 'ntu:' + o.owner]]);
+      if (st === 'act' && o.st !== 'act') o.actAt = Date.now();
       o.st = st; await rc('SET', 'ord:' + o.id, JSON.stringify(o)); return { ok: 1 };
     }
     const rg = dayList(b.from, b.to);
@@ -304,9 +308,9 @@ async function handle(b, req) {
     const rows = await Promise.all(recs.map(async (o, i) => {
       let data = o.data || null;
       if (AD && TK && o.code && o.st !== 'x' && o.st !== 'ns' && i < 15) {
-        const fresh = await metaData(o.code, AD, TK); data = fresh || data;
-        const endAt = Number(o.at || 0) + Math.max(1, parseInt(o.dy, 10) || 1) * 86400000;
-        if (fresh && fresh.status === 'pending' && o.st === 'act' && o.owner && Date.now() >= endAt) {
+        const now = Date.now(), days = Math.max(1, parseInt(o.dy, 10) || 1), activeAt = Number(o.actAt || o.at || now), endAt = activeAt + days * 86400000;
+        const fresh = o.st === 'fin' ? null : await metaData(o.code, AD, TK); data = fresh || data;
+        if (o.autoFin && o.st === 'act' && o.owner && now >= endAt) {
           o.st = 'fin';
           await rp([['LPUSH', 'nt:' + o.owner, JSON.stringify({ at: Date.now(), code: o.code, pg: o.pg, pn: o.pn, st: 'fin' })], ['LTRIM', 'nt:' + o.owner, 0, 49], ['INCR', 'ntu:' + o.owner]]);
           await rc('SET', 'ord:' + o.id, JSON.stringify(o));
@@ -315,13 +319,14 @@ async function handle(b, req) {
           const changed = JSON.stringify(o.data || null) !== JSON.stringify(fresh); o.data = fresh;
           const firstActive = o.owner && await rc('SETNX', 'meta:act:' + o.id, '1');
           if (firstActive) {
-            o.st = 'act';
+            o.st = 'act'; o.actAt = Date.now();
             await rp([['LPUSH', 'nt:' + o.owner, JSON.stringify({ at: Date.now(), code: o.code, pg: o.pg, pn: o.pn, st: 'act' })], ['LTRIM', 'nt:' + o.owner, 0, 49], ['INCR', 'ntu:' + o.owner]]);
           }
           if (changed || firstActive) await rc('SET', 'ord:' + o.id, JSON.stringify(o));
         }
       }
-      return { id: o.id, at: o.at, code: o.code, pn: o.pn, pg: o.pg, price: o.price, usd: o.usd, st: o.st, data };
+      const days = Math.max(1, parseInt(o.dy, 10) || 1), activeAt = Number(o.actAt || o.at || 0);
+      return { id: o.id, at: o.at, actAt: o.actAt || null, endAt: activeAt ? activeAt + days * 86400000 : null, dy: days, code: o.code, pn: o.pn, pk: o.pk, pg: o.pg, pay: o.pay, price: o.price, usd: o.usd, st: o.st, data };
     }));
     const nl = ((await rc('LRANGE', 'nt:' + un, 0, 49)) || []).map(J).filter(Boolean), unread = +(await rc('GET', 'ntu:' + un)) || 0;
     return { ok: 1, meta: !!(AD && TK), orders: rows, notes: nl, unread };
