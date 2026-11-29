@@ -417,10 +417,11 @@ function updSend(){const a=$('sd');if(a)a.disabled=!(S.pay&&S.ok)}
 function openWA(m){const u=waUrl(m),w=window.open(u,'_blank');if(!w)location.href=u}
 function orderObj(){const f=S.f,e=est(S.pr,S.p);return{p:S.p,pn:D[S.p].k,pk:fmt(e[0])+' - '+fmt(e[1])+' '+T[D[S.p].u][0],price:S.pr,usd:isMeta()?+(S.pr/2000).toFixed(2):null,pg:f.pg,bz:f.bz||'',lk:f.lk||'',tg:f.au||f.ct||'',gd:f.gd||'',ag:(f.ag||[]).join(','),dy:f.dy||'',pay:S.pay,ref:refIn(),code:S.code||''}}
 const genCode=()=>{const al='ABCDEFGHJKLMNPQRSTUVWXYZ23456789',rb=(typeof crypto!='undefined'&&crypto.getRandomValues)?crypto.getRandomValues(new Uint8Array(6)):Array.from({length:6},()=>Math.random()*256|0);let c='';for(let i=0;i<6;i++)c+=al[rb[i]%32];return 'KA-'+c};
+const needsOrderCode=()=>['fb','ig','tb','tp'].includes(S.p);
 let LAST=null;
 function lastBox(){return `<div class="nt" style="border-color:var(--ok);margin-bottom:12px"><b>${t('lastT')}</b><br>${t('lastC')}: <b dir="ltr">${esc(LAST.code)}</b> <button class="chip" onclick="LAST=null;render()">✕</button><br>${ACC?t('lastA'):t('lastN')}</div>`}
 function trackBox(){return ACC?`<div class="nt" style="border-color:var(--ok);margin-top:12px">✓ ${t('trkOn').replace('{u}',esc(ACC.username))}</div>`:`<div style="margin-top:14px">${authBox('trkH',t('trkD'))}</div>`}
-function sent(){if(!(S.pay&&S.ok))return;S.code=isMeta()?genCode():'';try{ttq.track('PlaceAnOrder')}catch(x){}fetch('/api/x',{method:'POST',keepalive:true,headers:{'Content-Type':'application/json'},body:JSON.stringify({a:'order',o:orderObj(),token:tok()})}).catch(()=>{});if(ACC)setTimeout(pollNotifications,1500);openWA(msg());LAST=S.code?{code:S.code,acc:!!ACC}:null;localStorage.removeItem('kcamp');reset();render()}
+function sent(){if(!(S.pay&&S.ok))return;S.code=needsOrderCode()?genCode():'';try{ttq.track('PlaceAnOrder')}catch(x){}fetch('/api/x',{method:'POST',keepalive:true,headers:{'Content-Type':'application/json'},body:JSON.stringify({a:'order',o:orderObj(),token:tok()})}).catch(()=>{});if(ACC)setTimeout(pollNotifications,1500);openWA(msg());LAST=S.code?{code:S.code,acc:!!ACC}:null;localStorage.removeItem('kcamp');reset();render()}
 
 /* ---------- Games ---------- */
 function stop(){clearInterval(window.tmr);clearTimeout(window.w)}
