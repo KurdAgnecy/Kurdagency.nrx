@@ -92,6 +92,23 @@ async function metaData(code, AD, TK) {
   await rc('SET', ck, JSON.stringify(d), 'EX', d.status === 'error' ? 60 : 600);
   return d;
 }
+async function tiktokData(code, auth, from, to) {
+  const ck = 'tc:' + code, cached = await rc('GET', ck); if (cached) return JSON.parse(cached);
+  const advertiserId = auth && auth.advertiser_ids && auth.advertiser_ids[0];
+  if (!advertiserId || !auth.access_token) return { status: 'pending' };
+  const start = /^\d{4}-\d{2}-\d{2}$/.test(from) ? from : day(30), end = /^\d{4}-\d{2}-\d{2}$/.test(to) ? to : day();
+  const body = { advertiser_ids: [String(advertiserId)], service_type: 'AUCTION', report_type: 'BASIC', data_level: 'AUCTION_CAMPAIGN', dimensions: ['campaign_id', 'campaign_name', 'stat_time_day'], metrics: ['impressions', 'reach', 'clicks', 'video_views', 'likes', 'comments', 'shares'], start_date: start, end_date: end, page: 1, page_size: 200 };
+  let d;
+  try {
+    const r = await fetch('https://business-api.tiktok.com/open_api/v2.0/report/integrated/get/', { method: 'POST', headers: { 'Access-Token': auth.access_token, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const j = await r.json(), rows = (j.data && (j.data.list || j.data.rows || j.data)) || [];
+    const hit = Array.isArray(rows) ? rows.map(x => ({ ...x, ...(x.metrics || {}), ...(x.dimensions || {}) })).filter(x => String(x.campaign_name || x.campaignName || '').toLowerCase().includes(String(code).toLowerCase())) : [];
+    if (!r.ok || j.code !== 0) d = { status: 'error' };
+    else if (!hit.length) d = { status: 'pending' };
+    else { d = { status: 'ok', reach: 0, impressions: 0, clicks: 0, messages: 0, reactions: 0, comments: 0, shares: 0, saves: 0, pageLikes: 0, engagement: 0, linkClicks: 0, videoViews: 0, acts: {} }; for (const x of hit) { d.impressions += +x.impressions || 0; d.reach += +x.reach || 0; d.clicks += +x.clicks || 0; d.videoViews += +x.video_views || 0; d.reactions += +x.likes || 0; d.comments += +x.comments || 0; d.shares += +x.shares || 0; } }
+  } catch (e) { d = { status: 'error' }; }
+  await rc('SET', ck, JSON.stringify(d), 'EX', d.status === 'error' ? 60 : 600); return d;
+}
 function dayList(from, to) {
   const ok = s => /^\d{4}-\d{2}-\d{2}$/.test(s || '');
   let e = ok(to) ? Date.parse(to + 'T00:00:00Z') : Date.parse(day() + 'T00:00:00Z'), s0 = ok(from) ? Date.parse(from + 'T00:00:00Z') : e - 29 * 864e5;
@@ -304,13 +321,14 @@ async function handle(b, req) {
   if (a === 'mydata') {
     const ids = (await rc('LRANGE', 'uo:' + un, 0, 4999)) || [];
     const recs = ids.length ? (await rc('MGET', ...ids.map(i => 'ord:' + i))).map(J).filter(Boolean).reverse() : [];
-    const AD = env('META_AD_ACCOUNT'), TK = env('META_TOKEN');
+    const AD = env('META_AD_ACCOUNT'), TK = env('META_TOKEN'), TT = J(await rc('GET', 'tiktok:auth'));
     const rows = await Promise.all(recs.map(async (o, i) => {
       let data = o.data || null;
-      if (AD && TK && o.code && o.st !== 'x' && o.st !== 'ns' && i < 15) {
+      if (((AD && TK && o.p !== 'tb') || (TT && o.p === 'tb')) && o.code && o.st !== 'x' && o.st !== 'ns' && i < 15) {
         const now = Date.now(), days = Math.max(1, parseInt(o.dy, 10) || 1), activeAt = Number(o.actAt || o.at || now), endAt = activeAt + days * 86400000;
-        const fresh = o.st === 'fin' ? null : await metaData(o.code, AD, TK); data = fresh || data;
-        if (o.autoFin && o.st === 'act' && o.owner && now >= endAt) {
+        const from = new Date(activeAt).toISOString().slice(0, 10), to = new Date(Math.min(Date.now(), endAt)).toISOString().slice(0, 10);
+        const fresh = o.st === 'fin' ? null : (o.p === 'tb' ? await tiktokData(o.code, TT, from, to) : await metaData(o.code, AD, TK)); data = fresh || data;
+        if (o.st === 'act' && o.owner && now >= endAt) {
           o.st = 'fin';
           await rp([['LPUSH', 'nt:' + o.owner, JSON.stringify({ at: Date.now(), code: o.code, pg: o.pg, pn: o.pn, st: 'fin' })], ['LTRIM', 'nt:' + o.owner, 0, 49], ['INCR', 'ntu:' + o.owner]]);
           await rc('SET', 'ord:' + o.id, JSON.stringify(o));
@@ -325,11 +343,21 @@ async function handle(b, req) {
           if (changed || firstActive) await rc('SET', 'ord:' + o.id, JSON.stringify(o));
         }
       }
+      // Finish expired sponsorships even when Meta is not connected. This keeps
+      // the status timeline correct for TikTok and other non-Meta platforms too.
+      if (o.st === 'act' && o.owner) {
+        const now = Date.now(), days = Math.max(1, parseInt(o.dy, 10) || 1), activeAt = Number(o.actAt || o.at || now);
+        if (now >= activeAt + days * 86400000) {
+          o.st = 'fin';
+          await rp([['LPUSH', 'nt:' + o.owner, JSON.stringify({ at: Date.now(), code: o.code, pg: o.pg, pn: o.pn, st: 'fin' })], ['LTRIM', 'nt:' + o.owner, 0, 49], ['INCR', 'ntu:' + o.owner]]);
+          await rc('SET', 'ord:' + o.id, JSON.stringify(o));
+        }
+      }
       const days = Math.max(1, parseInt(o.dy, 10) || 1), activeAt = Number(o.actAt || o.at || 0);
-      return { id: o.id, at: o.at, actAt: o.actAt || null, endAt: activeAt ? activeAt + days * 86400000 : null, dy: days, code: o.code, pn: o.pn, pk: o.pk, pg: o.pg, pay: o.pay, price: o.price, usd: o.usd, st: o.st, data };
+      return { id: o.id, at: o.at, actAt: o.actAt || null, endAt: activeAt ? activeAt + days * 86400000 : null, dy: days, code: o.code, p: o.p, pn: o.pn, pk: o.pk, pg: o.pg, pay: o.pay, price: o.price, usd: o.usd, st: o.st, data };
     }));
     const nl = ((await rc('LRANGE', 'nt:' + un, 0, 49)) || []).map(J).filter(Boolean), unread = +(await rc('GET', 'ntu:' + un)) || 0;
-    return { ok: 1, meta: !!(AD && TK), orders: rows, notes: nl, unread };
+    return { ok: 1, meta: !!(AD && TK), tiktok: !!(TT && TT.access_token), orders: rows, notes: nl, unread };
   }
   if (a === 'claim') {
     const code = S(b.code, 12).toUpperCase().trim(), ck = 'cl:' + un;
