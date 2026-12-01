@@ -220,8 +220,8 @@ async function handle(b, req) {
     const o = b.o || {}, P = ['fb', 'ig', 'sc', 'tb', 'tp', 'tl'], price = Math.round(+o.price);
     if (!P.includes(o.p) || !(price >= 1000 && price <= 10000000)) return err('bad');
     const ol = 'ol:' + ip; if ((await rc('INCR', ol)) > 8) return err('wait'); await rc('EXPIRE', ol, 60);
-    const id = Date.now().toString(36) + rnd(2), d = day(), meta = o.p === 'fb' || o.p === 'ig', paid = meta || o.p === 'tb', cfg = paid ? (+(await rc('GET', 'cfg:cost')) || DEF_COST) : 0, usd = meta ? +(price / 2000).toFixed(2) : (o.p === 'tb' ? tiktokBusinessUsd(price) : null);
-    const code = meta && /^KA-[A-Z0-9]{6}$/.test(o.code || '') ? o.code : '', owner = meta && b.token ? ((await auth(b.token)) || '') : '';
+    const id = Date.now().toString(36) + rnd(2), d = day(), meta = o.p === 'fb' || o.p === 'ig', coded = ['fb', 'ig', 'tb', 'tp'].includes(o.p), paid = meta || o.p === 'tb', cfg = paid ? (+(await rc('GET', 'cfg:cost')) || DEF_COST) : 0, usd = meta ? +(price / 2000).toFixed(2) : (o.p === 'tb' ? tiktokBusinessUsd(price) : null);
+    const code = coded && /^KA-[A-Z0-9]{6}$/.test(o.code || '') ? o.code : '', owner = coded && b.token ? ((await auth(b.token)) || '') : '';
     const r = { id, at: Date.now(), p: o.p, pn: S(o.pn, 40), pk: S(o.pk, 80), price, usd, cost: cfg > 0 ? cfg : null, profit: cfg > 0 ? Math.round(price - usd * cfg) : null, pg: S(o.pg, 100), bz: S(o.bz, 100), lk: S(o.lk, 300), tg: S(o.tg, 100), gd: S(o.gd, 30), ag: S(o.ag, 60), dy: meta ? String(Math.min(Math.max(1, parseInt(o.dy) || 1), Math.max(1, Math.floor(price / 4000)))) : S(o.dy, 10), pay: S(o.pay, 20), ref: S(o.ref, 12).replace(/[^A-Za-z0-9]/g, ''), code, owner, st: 'new', autoFin: 1 };
     await rp([['SET', 'ord:' + id, JSON.stringify(r)], ['LPUSH', 'orders', id], ['INCRBY', 'tot:all', price], ['INCR', 'cnt:all'], ['INCRBY', 'tot:d:' + d, price], ['INCR', 'cnt:d:' + d], ['INCRBY', 'tot:p:' + o.p, price]]);
     if (code) await rc('SET', 'oc:' + code, id, 'NX');
@@ -265,6 +265,10 @@ async function handle(b, req) {
     if (a === 'ostatus') {
       const raw = await rc('GET', 'ord:' + S(b.id, 30)); if (!raw) return err('bad');
       const o = JSON.parse(raw), st = ['new', 'ok', 'act', 'fin', 'x', 'ns'].includes(b.st) ? b.st : 'new', d0 = dayOf(o.at);
+      if (isC(st) && !o.code && ['fb', 'ig', 'tb', 'tp'].includes(o.p)) {
+        let code; do { code = 'KA-' + rnd(3).toUpperCase().slice(0, 6); } while (await rc('GET', 'oc:' + code));
+        o.code = code; await rc('SET', 'oc:' + code, o.id, 'NX');
+      }
       if (!isC(o.st) && isC(st)) {
         await rc('INCRBY', 'tot:ok', o.price); await rp([['INCR', 'ccnt:d:' + d0], ['INCRBY', 'ctot:d:' + d0, o.price]]); o.cc = 1;
         if (o.usd) {
