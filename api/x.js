@@ -258,6 +258,12 @@ async function handle(b, req) {
       if (!/^[a-z0-9_.]{3,20}$/.test(username) || admUsers().includes(username)) return err('bad');
       const raw = await rc('GET', 'u:' + username); if (!raw || raw === 'x') return err('bad');
       if (b.unban) { await rc('DEL', 'ban:' + username); return { ok: 1, username, banned: false }; }
+      if (!seconds) {
+        const u = J(raw), ids = (await rc('LRANGE', 'uo:' + username, 0, 4999)) || [], ords = ids.length ? (await rc('MGET', ...ids.map(i => 'ord:' + i))).map(J).filter(Boolean) : [], sessions = (await rc('LRANGE', 'ss:' + username, 0, 49)) || [], cmds = [['DEL','u:'+username],['DEL','ph:'+(u.phone||'')],['DEL','em:'+(u.email||'')],['DEL','rc:'+(u.code||'')],['DEL','pt:'+username],['DEL','fr:'+username],['DEL','nt:'+username],['DEL','ntu:'+username],['DEL','uo:'+username],['DEL','ss:'+username],['DEL','ban:'+username],['SREM','users',username]];
+        sessions.map(J).filter(Boolean).forEach(s=>cmds.push(['DEL','s:'+S(s.token,80)]));
+        ords.forEach(o=>{o.owner='';cmds.push(['SET','ord:'+o.id,JSON.stringify(o)])});
+        await rp(cmds); return { ok: 1, username, deleted: true };
+      }
       const info = { at: Date.now(), until: seconds ? Date.now() + seconds * 1000 : 0, by: 'admin' };
       if (seconds) await rc('SET', 'ban:' + username, JSON.stringify(info), 'EX', seconds); else await rc('SET', 'ban:' + username, JSON.stringify(info));
       return { ok: 1, username, banned: true, until: info.until };
