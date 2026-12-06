@@ -270,7 +270,11 @@ async function handle(b, req) {
     }
     if (a === 'ostatus') {
       const raw = await rc('GET', 'ord:' + S(b.id, 30)); if (!raw) return err('bad');
-      const o = JSON.parse(raw), st = ['new', 'ok', 'act', 'fin', 'x', 'ns'].includes(b.st) ? b.st : 'new', d0 = dayOf(o.at);
+      const o = JSON.parse(raw); let st = ['new', 'ok', 'act', 'fin', 'x', 'ns'].includes(b.st) ? b.st : 'new';
+      // TikTok sponsorships are live as soon as the admin approves them.
+      // Keeping them in "ok" leaves customers stuck on the review message.
+      if (st === 'ok' && (o.p === 'tb' || o.p === 'tp')) st = 'act';
+      const d0 = dayOf(o.at);
       if (isC(st) && !o.code && ['fb', 'ig', 'tb', 'tp'].includes(o.p)) {
         let code; do { code = 'KA-' + rnd(3).toUpperCase().slice(0, 6); } while (await rc('GET', 'oc:' + code));
         o.code = code; await rc('SET', 'oc:' + code, o.id, 'NX');
@@ -333,6 +337,7 @@ async function handle(b, req) {
     const recs = ids.length ? (await rc('MGET', ...ids.map(i => 'ord:' + i))).map(J).filter(Boolean).reverse() : [];
     const AD = env('META_AD_ACCOUNT'), TK = env('META_TOKEN'), TT = J(await rc('GET', 'tiktok:auth'));
     const rows = await Promise.all(recs.map(async (o, i) => {
+      if ((o.p === 'tb' || o.p === 'tp') && o.st === 'ok') { o.st = 'act'; await rc('SET', 'ord:' + o.id, JSON.stringify(o)); }
       let data = o.data || null;
       if (((AD && TK && o.p !== 'tb') || (TT && o.p === 'tb')) && o.code && o.st !== 'x' && o.st !== 'ns' && i < 15) {
         const now = Date.now(), days = Math.max(1, parseInt(o.dy, 10) || 1), activeAt = Number(o.actAt || o.at || now), endAt = activeAt + days * 86400000;
