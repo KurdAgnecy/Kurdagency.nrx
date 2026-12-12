@@ -27,6 +27,17 @@ const J = x => { try { return JSON.parse(x); } catch (e) { return null; } };
 const ipOf = req => S(((req.headers && req.headers['x-forwarded-for']) || '').split(',')[0], 45) || '0';
 const same = (a, b) => crypto.timingSafeEqual(crypto.createHash('sha256').update(String(a)).digest(), crypto.createHash('sha256').update(String(b)).digest());
 const env = k => String(process.env[k] || '').trim();
+async function sendResetCode(email, code, rid) {
+  const key = env('RESEND_API_KEY'), from = env('RESET_FROM_EMAIL') || env('FROM_EMAIL');
+  if (!key || !from || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(email || ''))) return false;
+  try {
+    const r = await fetch('https://api.resend.com/emails', { method: 'POST', headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' }, body: JSON.stringify({
+      from, to: [String(email).trim()], subject: 'کۆدی گۆڕینی پاسۆردی Kurd Agency',
+      text: `کۆدی گۆڕینی پاسۆردەکەت: ${code}\n\nئەم کۆدە بۆ داواکاری ${rid} ـە و بۆ ٦٠ خولەک کار دەکات. ئەگەر داواکارییەکەت نەکردووە، ئەم نامەیە پشتگوێ بخە.`
+    }) });
+    return r.ok;
+  } catch (e) { return false; }
+}
 async function siteNotice(u) {
   if (!u || !(await rc('SETNX', 'site:notice:' + u, SITE_NOTICE))) return;
   await rp([['LPUSH', 'nt:' + u, JSON.stringify({ at: Date.now(), st: 'site' })], ['LTRIM', 'nt:' + u, 0, 49], ['INCR', 'ntu:' + u]]);
@@ -171,9 +182,11 @@ async function handle(b, req) {
   if (a === 'fgreq') {
     const id = S(b.id, 80).toLowerCase().trim(), u = await lookup(id), rid = 'RS' + rnd(3).toUpperCase(), vid = S(b.vid, 80) || ip, cap = 'fg24:' + sha(vid);
     const count = await rc('INCR', cap); if (count === 1) await rc('EXPIRE', cap, 86400);
-    if (u) await rc('SET', 'rq:' + rid, JSON.stringify({ u: u.username, at: Date.now(), manual: true }), 'EX', 172800);
+    const code = u ? String(crypto.randomInt(100000, 1000000)) : '';
+    if (u) await rc('SET', 'rq:' + rid, JSON.stringify({ u: u.username, at: Date.now(), manual: true, code }), 'EX', 172800);
     await rp([['LPUSH', 'rqs', rid], ['LTRIM', 'rqs', 0, 99]]);
-    return { ok: 1, rid, manual: true };
+    const emailed = u && u.email ? await sendResetCode(u.email, code, rid) : false;
+    return { ok: 1, rid, manual: !emailed, email: !!emailed };
   }
   if (a === 'fgset') {
     const rid = S(b.rid, 12).toUpperCase().trim(), pw = String(b.pass || ''); if (pw.length < 6 || pw.length > 64) return err('bad');
@@ -307,7 +320,7 @@ async function handle(b, req) {
     let users = (us || []).map((x, i) => { const u = x && x !== 'x' ? J(x) : null; return u && { username: u.username, name: u.name, phone: u.phone, email: u.email, avatar: u.avatar, by: u.by, created: u.created, points: +pts[i] || 0 }; }).filter(Boolean).reverse();
     users = await Promise.all(users.map(async u => ({ ...u, ban: await banInfo(u.username) })));
     const byU = {}; users.forEach(u => byU[u.username] = u);
-    const resets = rids.map((rid, i) => { const q = J(rqs[i]); const u = q && byU[q.u]; return q && u ? { rid, u: u.username, name: u.name, phone: u.phone, email: u.email, at: q.at } : null; }).filter(Boolean);
+    const resets = rids.map((rid, i) => { const q = J(rqs[i]); const u = q && byU[q.u]; return q && u ? { rid, u: u.username, name: u.name, phone: u.phone, email: u.email, at: q.at, code: q.code || '' } : null; }).filter(Boolean);
     return { ok: 1, ver: VER, accounts: +r[0] || 0, totAll: +r[1] || 0, cntAll: +r[2] || 0, totOk: +r[3] || 0, cost: +r[8] || DEF_COST,
       orders: (ords || []).map(J).filter(Boolean), reds: (r[6] || []).map(J).filter(Boolean), users, resets,
       rows: rg.map((d, i) => { const k = f0 + i * 9; return { d, v: +r[k] || 0, p: +r[k + 1] || 0, n: +r[k + 2] || 0, t: +r[k + 3] || 0, usd: (+r[k + 4] || 0) / 100, prof: +r[k + 5] || 0, rev: +r[k + 6] || 0, cn: +r[k + 7] || 0, ct: +r[k + 8] || 0 }; }) };
