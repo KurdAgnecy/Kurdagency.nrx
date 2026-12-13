@@ -408,7 +408,7 @@ function st4(){
  return `<h2>${t('s4')}</h2><div class="rvb">${rows().map(r=>`<div class="rv"><span>${r[0]}</span><b>${r[1]}</b></div>`).join('')}</div>
  ${isMeta()?trackBox():''}
  ${notes()}<label class="ck"><input type="checkbox" ${S.ok?'checked':''} onchange="S.ok=this.checked;chk()"> ${t('ag2')} <span class="finger" aria-hidden="true">☝️</span></label>
- <div class="row"><button id="sd" class="btn" onclick="sent()" disabled>${t('send')}</button></div>`}
+ <div class="row"><button id="sd" class="btn" onclick="sendToWhatsApp()" disabled>📲 ناردن بۆ WhatsApp</button></div>`}
 function sum(){const el=$('sm');if(!el||!S.p)return;const ok=okPr();
  el.innerHTML=`<div class="sm">${ico(S.p)}<span>${t('p_'+S.p)}</span></div><dl><dt>${t('pr')}</dt><dd><span>${ok?fmt(S.pr)+' IQD':'—'}</span></dd>${S.f.dy&&D[S.p].f.includes('dy')?`<dt>${t('dy')}</dt><dd>${S.f.dy} ${t('dd')}</dd>`:''}</dl><div class="est">${t('es')}<b>${ok?estH(S.p,S.pr):'—'}</b>${ok?usdL():''}</div>`}
 function msg(){const d=D[S.p],f=S.f;
@@ -422,14 +422,15 @@ function msg(){const d=D[S.p],f=S.f;
  return m+`\nشێوازی پارەدان: ${S.pay}\nڕەزامەندی مەرجەکان: وەرگیراوە`+(S.code?`\nکۆدی داواکاری: ${S.code}`:'')+(refIn()?`\nکۆدی بانگێشت: ${refIn()}`:'')}
 const waUrl=m=>`https://wa.me/${WA}?text=${encodeURIComponent(m)}`;
 function updSend(){const a=$('sd');if(a)a.disabled=!(S.pay&&S.ok)}
-function openWA(m){const u=waUrl(m),w=window.open(u,'_blank');if(!w)location.href=u}
-function orderObj(){const f=S.f,e=est(S.pr,S.p);return{p:S.p,pn:D[S.p].k,pk:fmt(e[0])+' - '+fmt(e[1])+' '+T[D[S.p].u][0],price:S.pr,usd:isMeta()?+(S.pr/2000).toFixed(2):null,pg:f.pg,bz:f.bz||'',lk:f.lk||'',tg:f.au||f.ct||'',gd:f.gd||'',ag:(f.ag||[]).join(','),dy:f.dy||'',pay:S.pay,ref:refIn(),code:S.code||''}}
+function openWA(m){const u=waUrl(m),w=window.open(u,'_blank');if(!w)location.href=u;return true}
+function orderObj(){const f=S.f,e=est(S.pr,S.p);return{p:S.p,pn:D[S.p].k,pk:fmt(e[0])+' - '+fmt(e[1])+' '+T[D[S.p].u][0],price:S.pr,usd:isMeta()?+(S.pr/2000).toFixed(2):null,pg:f.pg,bz:f.bz||'',lk:f.lk||'',tg:f.au||f.ct||'',gd:f.gd||'',ag:(f.ag||[]).join(','),dy:f.dy||'',pay:S.pay,ref:refIn(),code:S.code||'',clientId:S.submitId||''}}
 const genCode=()=>{const al='ABCDEFGHJKLMNPQRSTUVWXYZ23456789',rb=(typeof crypto!='undefined'&&crypto.getRandomValues)?crypto.getRandomValues(new Uint8Array(6)):Array.from({length:6},()=>Math.random()*256|0);let c='';for(let i=0;i<6;i++)c+=al[rb[i]%32];return 'KA-'+c};
 const needsOrderCode=()=>['fb','ig','tb','tp'].includes(S.p);
 let LAST=null;
 function lastBox(){return `<div class="nt" style="border-color:var(--ok);margin-bottom:12px"><b>${t('lastT')}</b><br>${t('lastC')}: <b dir="ltr">${esc(LAST.code)}</b> <button class="chip" onclick="LAST=null;render()">✕</button><br>${ACC?t('lastA'):t('lastN')}</div>`}
 function trackBox(){return ACC?`<div class="nt" style="border-color:var(--ok);margin-top:12px">✓ ${t('trkOn').replace('{u}',esc(ACC.username))}</div>`:`<div style="margin-top:14px">${authBox('trkH',t('trkD'))}</div>`}
-function sent(){if(!(S.pay&&S.ok))return;S.code=needsOrderCode()?genCode():'';try{ttq.track('PlaceAnOrder')}catch(x){}fetch('/api/x',{method:'POST',keepalive:true,headers:{'Content-Type':'application/json'},body:JSON.stringify({a:'order',o:orderObj(),token:tok()})}).catch(()=>{});if(ACC)setTimeout(pollNotifications,1500);openWA(msg());LAST=S.code?{code:S.code,acc:!!ACC}:null;localStorage.removeItem('kcamp');reset();render();setTimeout(maybeInstallPopup,350)}
+function sendToWhatsApp(){if(!(S.pay&&S.ok)||S.waOpened||S.submitting)return;if(needsOrderCode()&&!S.code)S.code=genCode();openWA(msg());S.waOpened=true;finalizeOrder()}
+async function finalizeOrder(){if(!(S.pay&&S.ok)||!S.waOpened||S.submitting)return;S.submitting=true;const b=$('sd');if(b){b.disabled=true;b.textContent='⏳ تۆمارکردن...'}S.submitId=S.submitId||('web-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,9));try{const r=await fetch('/api/x',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({a:'order',o:orderObj(),token:tok()})}).then(x=>x.json());if(!r.ok){S.submitting=false;if(b){b.disabled=false;b.textContent='📲 ناردن بۆ WhatsApp'}toast('تۆمارکردن سەرکەوتوو نەبوو؛ تکایە دووبارە هەوڵ بدەرەوە.');return}}catch(e){S.submitting=false;if(b){b.disabled=false;b.textContent='📲 ناردن بۆ WhatsApp'}toast('پەیوەندی بە سێرڤەرەوە نەکرا.');return}try{ttq.track('PlaceAnOrder')}catch(x){}if(ACC)setTimeout(pollNotifications,1500);LAST=S.code?{code:S.code,acc:!!ACC}:null;localStorage.removeItem('kcamp');reset();render();setTimeout(maybeInstallPopup,350)}
 
 /* ---------- Games ---------- */
 function stop(){clearInterval(window.tmr);clearTimeout(window.w)}
