@@ -2,10 +2,11 @@
 // Needs: Redis (Vercel > Storage > Upstash Redis) and env vars ADMIN_USER, ADMIN_PASS.
 // Optional: ADMIN_GATE (secret word before admin login), ADMIN_RESET (secret word to reset admin password),
 //           META_TOKEN + META_AD_ACCOUNT (Meta insights), META_API_VERSION.
+//           TIKTOK_EVENTS_TOKEN + TIKTOK_PIXEL_ID (TikTok Events API; server-side web events).
 const crypto = require('crypto');
 const URL_ = process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL;
 const TOK = process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN;
-const DAILY = 100, REW = [1000, 1500, 2000], POINT_REWARD = 30, VER = 4, YEAR = 31536000;
+const DAILY = 100, REW = [1000, 1500, 2000], POINT_REWARD = 30, VER = 6, YEAR = 31536000;
 const DEF_COST = 1542.77, GV = process.env.META_API_VERSION || 'v21.0';
 // TikTok Business internal cost tiers. This is stored for admin profit reports;
 // it is intentionally never shown to customers in the public form.
@@ -77,8 +78,8 @@ async function adminPassOk(pw) {
 const admUsers = () => env('ADMIN_USER').toLowerCase().split(',').map(s => s.trim()).filter(Boolean);
 const gateOk = async t => !env('ADMIN_GATE') || !!(t && await rc('GET', 'ag:' + S(t, 40)));
 async function profile(u) {
-  const [pts, fr, nu] = await rp([['GET', 'pt:' + u.username], ['LRANGE', 'fr:' + u.username, 0, 99], ['GET', 'ntu:' + u.username]]);
-  return { username: u.username, name: u.name, email: u.email, phone: u.phone, avatar: u.avatar, code: u.code, points: +pts || 0, unread: +nu || 0, friends: (fr || []).map(J).filter(Boolean) };
+  const [pts, fr, nu, installed, notif] = await rp([['GET', 'pt:' + u.username], ['LRANGE', 'fr:' + u.username, 0, 99], ['GET', 'ntu:' + u.username], ['GET', 'app:install:' + u.username], ['GET', 'app:notif:' + u.username]]);
+  return { username: u.username, name: u.name, email: u.email, phone: u.phone, avatar: u.avatar, code: u.code, points: +pts || 0, unread: +nu || 0, appInstalled: installed === '1', notificationsEnabled: notif === '1', friends: (fr || []).map(J).filter(Boolean) };
 }
 async function metaData(code, AD, TK) {
   const ck = 'mc:' + code, c = await rc('GET', ck); if (c) return JSON.parse(c);
@@ -119,6 +120,19 @@ async function tiktokData(code, auth, from, to) {
     else { d = { status: 'ok', reach: 0, impressions: 0, clicks: 0, messages: 0, reactions: 0, comments: 0, shares: 0, saves: 0, pageLikes: 0, engagement: 0, linkClicks: 0, videoViews: 0, acts: {} }; for (const x of hit) { d.impressions += +x.impressions || 0; d.reach += +x.reach || 0; d.clicks += +x.clicks || 0; d.videoViews += +x.video_views || 0; d.reactions += +x.likes || 0; d.comments += +x.comments || 0; d.shares += +x.shares || 0; } }
   } catch (e) { d = { status: 'error' }; }
   await rc('SET', ck, JSON.stringify(d), 'EX', d.status === 'error' ? 60 : 600); return d;
+}
+async function sendTikTokEvent(event, eventId, user, req, props = {}) {
+  const token = env('TIKTOK_EVENTS_TOKEN') || env('TIKTOK_ACCESS_TOKEN'), pixel = env('TIKTOK_PIXEL_ID') || 'DC7D4QBC77U703IH111G';
+  if (!token || !pixel) return false;
+  const u = user || {}, email = String(u.email || '').trim().toLowerCase(), phone = nph(u.phone || '');
+  const data = { event, event_time: Math.floor(Date.now() / 1000), event_id: S(eventId, 80), user: { external_id: sha(u.username || eventId) }, page: { url: S((req && req.headers && (req.headers.origin || req.headers.referer)) || '', 500) }, properties: props };
+  if (email) data.user.email = sha(email);
+  if (phone) data.user.phone = sha(phone);
+  const ua = req && req.headers && req.headers['user-agent']; if (ua) data.user.user_agent = S(ua, 500);
+  try {
+    const r = await fetch('https://business-api.tiktok.com/open_api/v1.3/event/track/', { method: 'POST', headers: { 'Access-Token': token, 'Content-Type': 'application/json' }, body: JSON.stringify({ event_source: 'web', event_source_id: pixel, data: [data] }) });
+    return r.ok;
+  } catch (e) { return false; }
 }
 function dayList(from, to) {
   const ok = s => /^\d{4}-\d{2}-\d{2}$/.test(s || '');
@@ -255,8 +269,10 @@ async function handle(b, req) {
         ['INCR', 'ntu:' + owner]
       ]);
     }
+    const ownerUser = owner ? J(await rc('GET', 'u:' + owner)) : null;
+    await sendTikTokEvent('SubmitForm', id, ownerUser, req, { currency: 'IQD', value: price, content_type: 'sponsorship', content_name: r.pn || r.pg || r.p });
     if (r.ref) { const ow = await rc('GET', 'rc:' + r.ref); if (ow) await rc('RPUSH', 'fr:' + ow, JSON.stringify({ n: r.pg, t: 'order', p: r.pn, at: Date.now() })); }
-    return { ok: 1 };
+    return { ok: 1, id };
   }
   if (['astats', 'ostatus', 'asetcost', 'agencode', 'apass', 'aban', 'backup'].includes(a)) {
     const tk = 'as:' + S(b.token, 80); if ((await rc('GET', tk)) !== '1') return err('auth'); await rc('EXPIRE', tk, YEAR);
@@ -322,16 +338,23 @@ async function handle(b, req) {
       o.st = st; await rc('SET', 'ord:' + o.id, JSON.stringify(o)); return { ok: 1 };
     }
     const rg = dayList(b.from, b.to);
-    const cmds = [['SCARD', 'users'], ['GET', 'tot:all'], ['GET', 'cnt:all'], ['GET', 'tot:ok'], ['LRANGE', 'orders', 0, 299], ['SMEMBERS', 'users'], ['LRANGE', 'red', 0, 59], ['LRANGE', 'rqs', 0, 49], ['GET', 'cfg:cost']];
+    const cmds = [['SCARD', 'users'], ['GET', 'tot:all'], ['GET', 'cnt:all'], ['GET', 'tot:ok'], ['LRANGE', 'orders', 0, 299], ['SMEMBERS', 'users'], ['LRANGE', 'red', 0, 59], ['LRANGE', 'rqs', 0, 49], ['GET', 'cfg:cost'], ['LRANGE', 'appinstalls', 0, 499]];
     const f0 = cmds.length; rg.forEach(d => cmds.push(['PFCOUNT', 'vis:' + d], ['PFCOUNT', 'ply:' + d], ['GET', 'cnt:d:' + d], ['GET', 'tot:d:' + d], ['GET', 'usdc:d:' + d], ['GET', 'prof:d:' + d], ['GET', 'revc:d:' + d], ['GET', 'ccnt:d:' + d], ['GET', 'ctot:d:' + d]));
     const r = await rp(cmds), ids = r[4] || [], un = (r[5] || []).slice(-300), rids = r[7] || [];
     const [ords, us, pts, rqs] = await Promise.all([ids.length ? rc('MGET', ...ids.map(i => 'ord:' + i)) : [], un.length ? rc('MGET', ...un.map(u => 'u:' + u)) : [], un.length ? rc('MGET', ...un.map(u => 'pt:' + u)) : [], rids.length ? rc('MGET', ...rids.map(i => 'rq:' + i)) : []]);
+    const orderList = (ords || []).map(J).filter(Boolean), nowStatus = Date.now();
+    for (const o of orderList) {
+      if (!o.autoFin || !o.owner || !['act', 'fin'].includes(o.st) || !o.actAt) continue;
+      const days = Math.max(1, parseInt(o.dy, 10) || 1), should = nowStatus >= Number(o.actAt) + days * 86400000 ? 'fin' : 'act';
+      if (o.st !== should) { o.st = should; await rc('SET', 'ord:' + o.id, JSON.stringify(o)); }
+    }
     let users = (us || []).map((x, i) => { const u = x && x !== 'x' ? J(x) : null; return u && { username: u.username, name: u.name, phone: u.phone, email: u.email, avatar: u.avatar, by: u.by, created: u.created, points: +pts[i] || 0 }; }).filter(Boolean).reverse();
     users = await Promise.all(users.map(async u => ({ ...u, ban: await banInfo(u.username) })));
     const byU = {}; users.forEach(u => byU[u.username] = u);
     const resets = rids.map((rid, i) => { const q = J(rqs[i]); const u = q && byU[q.u]; return q && u ? { rid, u: u.username, name: u.name, phone: u.phone, email: u.email, at: q.at, code: q.code || '' } : null; }).filter(Boolean);
-    return { ok: 1, ver: VER, accounts: +r[0] || 0, totAll: +r[1] || 0, cntAll: +r[2] || 0, totOk: +r[3] || 0, cost: +r[8] || DEF_COST,
-      orders: (ords || []).map(J).filter(Boolean), reds: (r[6] || []).map(J).filter(Boolean), users, resets,
+    const appInstalls = (r[9] || []).map(J).filter(Boolean);
+    return { ok: 1, ver: VER, accounts: +r[0] || 0, totAll: +r[1] || 0, cntAll: +r[2] || 0, totOk: +r[3] || 0, cost: +r[8] || DEF_COST, appInstalls,
+      orders: orderList, reds: (r[6] || []).map(J).filter(Boolean), users, resets,
       rows: rg.map((d, i) => { const k = f0 + i * 9; return { d, v: +r[k] || 0, p: +r[k + 1] || 0, n: +r[k + 2] || 0, t: +r[k + 3] || 0, usd: (+r[k + 4] || 0) / 100, prof: +r[k + 5] || 0, rev: +r[k + 6] || 0, cn: +r[k + 7] || 0, ct: +r[k + 8] || 0 }; }) };
   }
   const un = await auth(b.token); if (!un) return err('auth');
@@ -341,6 +364,18 @@ async function handle(b, req) {
     const notes = ((await rc('LRANGE', 'nt:' + un, 0, 49)) || []).map(J).filter(Boolean);
     const unread = +(await rc('GET', 'ntu:' + un)) || 0;
     return { ok: 1, unread, notes };
+  }
+  if (a === 'appReward') {
+    const kind = b.kind === 'notify' ? 'notify' : 'install', key = 'app:' + (kind === 'notify' ? 'notif:' : 'install:') + un;
+    if (!(await rc('SETNX', key, '1'))) return { ok: 1, duplicate: true, points: +(await rc('GET', 'pt:' + un)) || 0 };
+    const reward = kind === 'notify' ? 15 : 100;
+    await rc('INCRBY', 'pt:' + un, reward);
+    await rp([
+      ['LPUSH', 'nt:' + un, JSON.stringify({ at: Date.now(), st: kind === 'notify' ? 'appnotify' : 'appinstall', points: reward })],
+      ['LTRIM', 'nt:' + un, 0, 49], ['INCR', 'ntu:' + un]
+    ]);
+    if (kind === 'install') await rc('LPUSH', 'appinstalls', JSON.stringify({ u: un, name: (J(await rc('GET', 'u:' + un)) || {}).name || un, at: Date.now() }));
+    return { ok: 1, added: reward, points: +(await rc('GET', 'pt:' + un)) || 0 };
   }
   if (a === 'sessions' || a === 'logoutAll') {
     const raw = (await rc('LRANGE', 'ss:' + un, 0, 49)) || [], list = raw.map(J).filter(Boolean);
