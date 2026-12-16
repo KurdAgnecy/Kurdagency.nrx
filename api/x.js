@@ -6,7 +6,7 @@
 const crypto = require('crypto');
 const URL_ = process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL;
 const TOK = process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN;
-const DAILY = 100, REW = [1000, 1500, 2000], POINT_REWARD = 30, VER = 6, YEAR = 31536000;
+const DAILY = 100, REW = [1000, 1500, 2000], POINT_REWARD = 30, VER = 7, YEAR = 31536000;
 const DEF_COST = 1542.77, GV = process.env.META_API_VERSION || 'v21.0';
 // TikTok Business internal cost tiers. This is stored for admin profit reports;
 // it is intentionally never shown to customers in the public form.
@@ -270,7 +270,7 @@ async function handle(b, req) {
       ]);
     }
     const ownerUser = owner ? J(await rc('GET', 'u:' + owner)) : null;
-    await sendTikTokEvent('SubmitForm', id, ownerUser, req, { currency: 'IQD', value: price, content_type: 'sponsorship', content_name: r.pn || r.pg || r.p });
+    await sendTikTokEvent('SubmitForm', id, ownerUser, req, { currency: 'IQD', value: price, content_id: r.code || id, content_type: 'sponsorship', content_name: r.pn || r.pg || r.p });
     if (r.ref) { const ow = await rc('GET', 'rc:' + r.ref); if (ow) await rc('RPUSH', 'fr:' + ow, JSON.stringify({ n: r.pg, t: 'order', p: r.pn, at: Date.now() })); }
     return { ok: 1, id };
   }
