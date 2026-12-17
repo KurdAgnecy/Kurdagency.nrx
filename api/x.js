@@ -6,12 +6,12 @@
 const crypto = require('crypto');
 const URL_ = process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL;
 const TOK = process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN;
-const DAILY = 100, REW = [1000, 1500, 2000], POINT_REWARD = 30, VER = 7, YEAR = 31536000;
+const DAILY = 100, REW = [1000, 1500, 2000], POINT_REWARD = 30, VER = 8, YEAR = 31536000;
 const DEF_COST = 1542.77, GV = process.env.META_API_VERSION || 'v21.0';
 // TikTok Business internal cost tiers. This is stored for admin profit reports;
 // it is intentionally never shown to customers in the public form.
 const tiktokBusinessUsd = price => Math.max(5, Math.ceil((Math.max(15000, +price) - 5000) / 10000) * 5);
-const SITE_NOTICE = 'site-update-20261123';
+const SITE_NOTICE = 'sponsor-reminder-20261218';
 const H = { Authorization: 'Bearer ' + TOK };
 async function rc(...a) { const r = await fetch(URL_, { method: 'POST', headers: H, body: JSON.stringify(a) }); const j = await r.json(); if (j.error) throw new Error(j.error); return j.result; }
 async function rp(c) { const r = await fetch(URL_ + '/pipeline', { method: 'POST', headers: H, body: JSON.stringify(c) }); return (await r.json()).map(x => x.result); }
@@ -41,7 +41,7 @@ async function sendResetCode(email, code, rid) {
 }
 async function siteNotice(u) {
   if (!u || !(await rc('SETNX', 'site:notice:' + u, SITE_NOTICE))) return;
-  await rp([['LPUSH', 'nt:' + u, JSON.stringify({ at: Date.now(), st: 'site' })], ['LTRIM', 'nt:' + u, 0, 49], ['INCR', 'ntu:' + u]]);
+  await rp([['LPUSH', 'nt:' + u, JSON.stringify({ at: Date.now(), st: 'siteSponsor' })], ['LTRIM', 'nt:' + u, 0, 49], ['INCR', 'ntu:' + u]]);
 }
 async function makeDailyBackup() {
   const d = day(), key = 'backup:' + d;
@@ -105,7 +105,7 @@ async function metaData(code, AD, TK) {
   return d;
 }
 async function tiktokData(code, auth, from, to) {
-  const ck = 'tc:' + code, cached = await rc('GET', ck); if (cached) return JSON.parse(cached);
+  const ck = 'tc:' + code + ':' + from + ':' + to, cached = await rc('GET', ck); if (cached) return JSON.parse(cached);
   const advertiserId = auth && auth.advertiser_ids && auth.advertiser_ids[0];
   if (!advertiserId || !auth.access_token) return { status: 'pending' };
   const start = /^\d{4}-\d{2}-\d{2}$/.test(from) ? from : day(30), end = /^\d{4}-\d{2}-\d{2}$/.test(to) ? to : day();
@@ -114,7 +114,8 @@ async function tiktokData(code, auth, from, to) {
   try {
     const r = await fetch('https://business-api.tiktok.com/open_api/v2.0/report/integrated/get/', { method: 'POST', headers: { 'Access-Token': auth.access_token, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const j = await r.json(), rows = (j.data && (j.data.list || j.data.rows || j.data)) || [];
-    const hit = Array.isArray(rows) ? rows.map(x => ({ ...x, ...(x.metrics || {}), ...(x.dimensions || {}) })).filter(x => String(x.campaign_name || x.campaignName || '').toLowerCase().includes(String(code).toLowerCase())) : [];
+    const needle = String(code || '').trim().toLowerCase();
+    const hit = Array.isArray(rows) ? rows.map(x => ({ ...x, ...(x.metrics || {}), ...(x.dimensions || {}) })).filter(x => [x.campaign_name, x.campaignName, x.campaign_id, x.campaignId, x.adgroup_name].some(v => String(v || '').toLowerCase().includes(needle))) : [];
     if (!r.ok || j.code !== 0) d = { status: 'error' };
     else if (!hit.length) d = { status: 'pending' };
     else { d = { status: 'ok', reach: 0, impressions: 0, clicks: 0, messages: 0, reactions: 0, comments: 0, shares: 0, saves: 0, pageLikes: 0, engagement: 0, linkClicks: 0, videoViews: 0, acts: {} }; for (const x of hit) { d.impressions += +x.impressions || 0; d.reach += +x.reach || 0; d.clicks += +x.clicks || 0; d.videoViews += +x.video_views || 0; d.reactions += +x.likes || 0; d.comments += +x.comments || 0; d.shares += +x.shares || 0; } }
@@ -392,7 +393,7 @@ async function handle(b, req) {
   if (a === 'mydata') {
     const ids = (await rc('LRANGE', 'uo:' + un, 0, 4999)) || [];
     const recs = ids.length ? (await rc('MGET', ...ids.map(i => 'ord:' + i))).map(J).filter(Boolean).reverse() : [];
-    const AD = env('META_AD_ACCOUNT'), TK = env('META_TOKEN'), TT = J(await rc('GET', 'tiktok:auth'));
+    const AD = env('META_AD_ACCOUNT'), TK = env('META_TOKEN'), savedTT = J(await rc('GET', 'tiktok:auth')), TT = savedTT || { access_token: env('TIKTOK_REPORT_TOKEN') || env('TIKTOK_ACCESS_TOKEN'), advertiser_ids: [env('TIKTOK_ADVERTISER_ID')] };
     const rows = await Promise.all(recs.map(async (o, i) => {
       if ((o.p === 'tb' || o.p === 'tp') && o.st === 'ok') { o.st = 'act'; await rc('SET', 'ord:' + o.id, JSON.stringify(o)); }
       let data = o.data || null;
