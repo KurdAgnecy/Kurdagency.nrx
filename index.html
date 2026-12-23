@@ -292,6 +292,16 @@ prof:['پرۆفایل','Profile','الملف الشخصي'],pfName:['ناوی ت
 adminOnly:['ئەم بەشە تایبەتە بە ئەدمین','This section is for the admin only','هذا القسم خاص بالمدير فقط'],
 cv:['ناردنی CV بۆ کارکردن','Send CV for a job','إرسال السيرة الذاتية']
 };
+// Clear customer-facing status and game wording overrides.
+T.rwd=['یاری بکە، خۆشی ببینە و پۆینت بەدەست بهێنە!','Play, have fun, and win points!','العب واستمتع واربح النقاط!'];
+T.myPend=['سپۆنسەرەکەت پەسەندکراوە؛ داتا دوای هاتنی یەکەم بینەر دەردەکەوێت.','Your sponsorship is approved; data appears after the first audience event.','تمت الموافقة على رعايتك؛ ستظهر البيانات بعد أول تفاعل من الجمهور.'];
+T.nt_ok=['سپۆنسەرەکەت پەسەندکرا؛ کاتێک یەکەم بینەر بێت ئەکتیڤ دەبێت','Your sponsorship was approved; it becomes active when the first audience arrives','تمت الموافقة على رعايتك؛ تصبح نشطة عند وصول أول جمهور'];
+T.nt_act=['سپۆنسەرەکەت ئەکتیڤ بوو، سەیری داتاکانت بکە','Your sponsorship is now active. Check your data','أصبحت رعايتك نشطة، راجع بياناتك'];
+T.stR=['پەسەندکراوە، چاوەڕێی دەستپێکردنە','Approved · waiting to start','تمت الموافقة · بانتظار البدء'];
+T.gm=['یادگەی خۆش','Fun Memory','ذاكرة ممتعة'];
+T.gmd=['٦ جووت لە ٢٠ هەنگاو و ١٢٠ چرکەدا','6 pairs in 20 moves & 120s','6 pairs in 20 moves & 120s'];
+T.gad=['٤٥ چرکە، ٥ ژیان، لانی کەم ٨ تارگێت.','45s, 5 lives, hit 8+ targets.','45 seconds, 5 lives, hit 8+ targets.'];
+T.gqd=['ڕەنگەکان بە ڕیزبەندی دووبارە بکەرەوە. پۆینت لە خولی ٣ەوە','Repeat the colors in order. Points from round 3','Repeat the colors in order. Points from round 3'];
 const t=k=>(T[k]||[k,k,k])[LI[lang]];
 T.userLogin=['چوونەژوورەوە','Log in','تسجيل الدخول'];
 T.socialFooter=['ئێمە لە سۆشیال میدیا','Follow us on social media','تابعنا على وسائل التواصل الاجتماعي'];
@@ -716,7 +726,7 @@ function install(){return `<div class="box"><h2>📲 ${t('nin')}</h2><p style="c
 
 /* ---------- new games ---------- */
 const KW=['کوردستان','سلێمانی','هەولێر','کەرکووک','پێشمەرگە','نەورۆز','هەور','ئاگر','دەریا','ڕووبار','کتێب','قەڵەم','ئەستێرە','باران','ڕێگا','ئازادی','ژیان','مانگ'];
-function wordtiles(){stop();$('gr').textContent='';let ok=0,lv=3,tm=90,fin=0,cur='',used=[];
+function wordtiles(){stop();$('gr').textContent='';let ok=0,lv=5,tm=120,fin=0,cur='',used=[];
  $('ga').innerHTML='<div class="mq" id="wb" dir="rtl" style="min-height:52px"></div><div class="gr4g" id="wt"></div><div class="row" style="justify-content:center"><button class="btn g" id="wc">⟲</button></div>';
  const up=()=>$('gs').textContent=`${t('g11d')} | ⏱ ${tm} · ❤ ${lv} · ✔ ${ok}`;
  const end=()=>{if(fin)return;fin=1;done(ok>=6?Math.floor(ok/2):0)};
@@ -726,22 +736,22 @@ function wordtiles(){stop();$('gr').textContent='';let ok=0,lv=3,tm=90,fin=0,cur
   document.querySelectorAll('#wt .cd').forEach(b=>b.onclick=()=>{if(fin||b.disabled)return;b.disabled=true;b.classList.add('on');used.push(b);$('wb').textContent=used.map(u=>u.dataset.c).join('');
    if(used.length==w.length){if($('wb').textContent==cur){ok++;up();nw()}else{lv--;up();if(lv<=0)return end();setTimeout(clr,350)}}})};
  $('wc').onclick=clr;nw();up();window.tmr=setInterval(()=>{tm--;up();if(tm<=0)end()},1000)}
-function puzzle8(){stop();$('gr').textContent='';let b=[1,2,3,4,5,6,7,8,0],z=8,mv=0,fin=0,tm=120,last=-1;
+function puzzle8(){stop();$('gr').textContent='';let b=[1,2,3,4,5,6,7,8,0],z=8,mv=0,fin=0,tm=180,last=-1;
  const nb=i=>[i%3>0?i-1:-1,i%3<2?i+1:-1,i>2?i-3:-1,i<6?i+3:-1].filter(x=>x>=0);
- for(let k=0;k<90;k++){const o=nb(z).filter(x=>x!=last),n=o[Math.random()*o.length|0];[b[z],b[n]]=[b[n],b[z]];last=z;z=n}
+for(let k=0;k<18;k++){const o=nb(z).filter(x=>x!=last),n=o[Math.random()*o.length|0];[b[z],b[n]]=[b[n],b[z]];last=z;z=n}
  const up=()=>$('gs').textContent=`${t('g12d')} | ⏱ ${tm} · ↔ ${mv}`;
  const draw=()=>{$('ga').innerHTML=`<div class="gr3">${b.map((v,i)=>`<button class="cd" data-i="${i}" style="${v?'':'visibility:hidden'}">${v||''}</button>`).join('')}</div>`;
   document.querySelectorAll('#ga .cd').forEach(x=>x.onclick=()=>{if(fin)return;const i=+x.dataset.i;if(!nb(z).includes(i))return;[b[z],b[i]]=[b[i],b[z]];z=i;mv++;draw();up();
    if(b.every((v,k)=>v==(k<8?k+1:0))){fin=1;done(8+Math.max(0,Math.floor((70-mv)/10))+Math.floor(tm/30))}})};
  draw();up();window.tmr=setInterval(()=>{tm--;up();if(tm<=0&&!fin){fin=1;done(0)}},1000)}
-function lights(){stop();$('gr').textContent='';let g=Array(16).fill(0),mv=0,fin=0,tm=90;
+function lights(){stop();$('gr').textContent='';let g=Array(16).fill(0),mv=0,fin=0,tm=120;
  const tg=i=>[i,i%4>0?i-1:-1,i%4<3?i+1:-1,i>3?i-4:-1,i<12?i+4:-1].forEach(j=>{if(j>=0)g[j]^=1});
- [...Array(16).keys()].sort(()=>Math.random()-.5).slice(0,6+(Math.random()*3|0)).forEach(tg);if(g.every(x=>!x))tg(5);
+[...Array(16).keys()].sort(()=>Math.random()-.5).slice(0,3+(Math.random()*2|0)).forEach(tg);if(g.every(x=>!x))tg(5);
  const up=()=>$('gs').textContent=`${t('g13d')} | ⏱ ${tm} · ↔ ${mv}/16`;
  const draw=()=>{$('ga').innerHTML=`<div class="gr4g">${g.map((v,i)=>`<button class="cd ${v?'on':''}" data-i="${i}"></button>`).join('')}</div>`;
   document.querySelectorAll('#ga .cd').forEach(x=>x.onclick=()=>{if(fin)return;tg(+x.dataset.i);mv++;draw();up();if(g.every(v=>!v)){fin=1;done(8+Math.floor(tm/15))}else if(mv>=16){fin=1;done(0)}})};
  draw();up();window.tmr=setInterval(()=>{tm--;up();if(tm<=0&&!fin){fin=1;done(0)}},1000)}
-function oddemoji(){stop();$('gr').textContent='';let ok=0,lv=3,tm=30,fin=0;$('ga').innerHTML='<div class="go" id="go"></div>';
+function oddemoji(){stop();$('gr').textContent='';let ok=0,lv=5,tm=45,fin=0;$('ga').innerHTML='<div class="go" id="go"></div>';
  const P=[['🙂','🙃'],['😀','😃'],['🍎','🍏'],['🐶','🐕'],['⭐','🌟'],['🔴','🟠'],['🌙','🌛'],['⚽','🏀'],['🕐','🕑'],['👍','🤙'],['🐱','🐈']];
  const up=()=>$('gs').textContent=`${t('g14d')} | ⏱ ${tm} · ❤ ${lv} · ✔ ${ok}`;
  const end=()=>{if(fin)return;fin=1;done(ok>=12?Math.floor(ok/3):0)};
@@ -749,7 +759,7 @@ function oddemoji(){stop();$('gr').textContent='';let ok=0,lv=3,tm=30,fin=0;$('g
   g.style.gridTemplateColumns=`repeat(${n},1fr)`;g.innerHTML=Array.from({length:n*n},(_,i)=>`<button class="cd" data-o="${+(i==o)}" style="font-size:${n>5?1:1.4}rem">${i==o?B:A}</button>`).join('');
   g.querySelectorAll('button').forEach(b=>b.onclick=()=>{if(fin)return;if(b.dataset.o=='1')ok++;else{lv--;if(lv<=0){up();return end()}}up();nw()})};
  nw();up();window.tmr=setInterval(()=>{tm--;up();if(tm<=0)end()},1000)}
-function seqgame(){stop();$('gr').textContent='';let ok=0,lv=3,tm=45,fin=0;$('ga').innerHTML='<div class="mq" id="sq" style="font-size:1.5rem"></div><div class="gr2" id="so"></div>';
+function seqgame(){stop();$('gr').textContent='';let ok=0,lv=5,tm=60,fin=0;$('ga').innerHTML='<div class="mq" id="sq" style="font-size:1.5rem"></div><div class="gr2" id="so"></div>';
  const up=()=>$('gs').textContent=`${t('g15d')} | ⏱ ${tm} · ❤ ${lv} · ✔ ${ok}`;
  const end=()=>{if(fin)return;fin=1;done(ok>=10?Math.floor(ok/2):0)};
  const mk=()=>{const k=Math.random()*5|0,a=2+(Math.random()*9|0),d=2+(Math.random()*7|0);let s=[];
@@ -812,7 +822,7 @@ function adDraw(){const r=AR,el=$('ad');if(!el||!r)return;
  const sum=k=>r.rows.reduce((a,x)=>a+(+x[k]||0),0),c=(a,b)=>`<div class="rc"><small>${a}</small><b>${b}</b></div>`,tb=(h,rows)=>`<div class="tw"><table><tr>${h.map(x=>`<th>${x}</th>`).join('')}</tr>${rows.join('')}</table></div>`;
  const inR=o=>{const d=dayStrOf(o.at);return d>=RNG.from&&d<=RNG.to},grid='<div class="rw" style="grid-template-columns:repeat(2,1fr)">';
  const stl={new:'⏳ چاوەڕێ',ok:'🔎 پەسەندکرا',act:'🟢 ئەکتیڤ',fin:'🏁 تەواو',x:'❌ ڕەتکرایەوە',ns:'🚫 سپۆنسەر نەکرا'};
- const verBad=r.ver!==8?`<div class="nt r">⚠️ فایلی api/x.js کۆنە (ver ${r.ver||'?'}). نوێی بکەرەوە لە GitHub.</div>`:'';
+const verBad=r.ver!==9?`<div class="nt r">⚠️ فایلی api/x.js کۆنە (ver ${r.ver||'?'}). نوێی بکەرەوە لە GitHub.</div>`:'';
  let body='';
  if(ADT=='rec'){const L=r.orders.filter(o=>o.st=='new');
   body=(L.length?L.map(o=>`<div class="rv" style="flex-wrap:wrap;gap:10px"><div><b>${esc(o.pn)} · ${esc(o.pg)}</b><br><small style="color:var(--mu)">${dt(o.at)} · ${fmt(o.price)} IQD${o.usd?' · $'+o.usd:''} · ${esc(o.pk)}${o.dy?' · '+esc(o.dy)+' ڕۆژ':''} · ${esc(o.pay)}${o.code?' · <b dir="ltr">'+esc(o.code)+'</b>':''}${o.owner?' · @'+esc(o.owner):''}</small>${/^https?:\/\//i.test(o.lk||'')?`<br><a href="${esc(o.lk)}" target="_blank" rel="noopener" style="color:var(--ac2)">${esc(o.lk.slice(0,60))}</a>`:''}</div><div style="display:flex;gap:6px"><button class="btn" onclick="adSt('${esc(o.id)}','ok')">✅ سپۆنسەر کرا</button><button class="btn g" onclick="adSt('${esc(o.id)}','ns')">🚫 نەکرا</button></div></div>`).join(''):'<p style="color:var(--mu)">هیچ داواکارییەکی نوێ نییە ✓</p>')+'<p style="color:var(--mu);font-size:.8rem;margin-top:10px">ئەمانە تەنیا فۆڕمی پڕکراوەنەتەوەن. کاتێک سپۆنسەرەکەت کرد «✅ سپۆنسەر کرا» دابگرە، ئەوسا دەچێتە ئامار و قازانج و بەشی کڕیار. «🚫 نەکرا» داتاکانت تێکەڵ ناکات.</p>'}
