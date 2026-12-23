@@ -6,7 +6,7 @@
 const crypto = require('crypto');
 const URL_ = process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL;
 const TOK = process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN;
-const DAILY = 100, REW = [1000, 1500, 2000], POINT_REWARD = 30, VER = 8, YEAR = 31536000;
+const DAILY = 100, REW = [1000, 1500, 2000], POINT_REWARD = 30, VER = 9, YEAR = 31536000;
 const DEF_COST = 1542.77, GV = process.env.META_API_VERSION || 'v21.0';
 // TikTok Business internal cost tiers. This is stored for admin profit reports;
 // it is intentionally never shown to customers in the public form.
@@ -105,20 +105,32 @@ async function metaData(code, AD, TK) {
   return d;
 }
 async function tiktokData(code, auth, from, to) {
-  const ck = 'tc:' + code + ':' + from + ':' + to, cached = await rc('GET', ck); if (cached) return JSON.parse(cached);
-  const advertiserId = auth && auth.advertiser_ids && auth.advertiser_ids[0];
-  if (!advertiserId || !auth.access_token) return { status: 'pending' };
+  const ck = 'tc:v2:' + code + ':' + from + ':' + to, cached = await rc('GET', ck); if (cached) return JSON.parse(cached);
+  const advertiserId = auth && (auth.advertiser_ids && auth.advertiser_ids[0] || auth.advertiser_id || auth.advertiserId);
+  if (!advertiserId || !auth.access_token) return { status: 'error', reason: 'TikTok token or advertiser ID is missing' };
   const start = /^\d{4}-\d{2}-\d{2}$/.test(from) ? from : day(30), end = /^\d{4}-\d{2}-\d{2}$/.test(to) ? to : day();
-  const body = { advertiser_ids: [String(advertiserId)], service_type: 'AUCTION', report_type: 'BASIC', data_level: 'AUCTION_CAMPAIGN', dimensions: ['campaign_id', 'campaign_name', 'stat_time_day'], metrics: ['impressions', 'reach', 'clicks', 'video_views', 'likes', 'comments', 'shares'], start_date: start, end_date: end, page: 1, page_size: 200 };
   let d;
   try {
-    const r = await fetch('https://business-api.tiktok.com/open_api/v2.0/report/integrated/get/', { method: 'POST', headers: { 'Access-Token': auth.access_token, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-    const j = await r.json(), rows = (j.data && (j.data.list || j.data.rows || j.data)) || [];
-    const needle = String(code || '').trim().toLowerCase();
-    const hit = Array.isArray(rows) ? rows.map(x => ({ ...x, ...(x.metrics || {}), ...(x.dimensions || {}) })).filter(x => [x.campaign_name, x.campaignName, x.campaign_id, x.campaignId, x.adgroup_name].some(v => String(v || '').toLowerCase().includes(needle))) : [];
-    if (!r.ok || j.code !== 0) d = { status: 'error' };
+    // TikTok's v1.3 synchronous report is a GET request.  campaign_name is a
+    // metric in the response, not a dimension, so include it for code matching.
+    const endpoint = 'https://business-api.tiktok.com/open_api/v1.3/report/integrated/get/';
+    const query = { advertiser_id: String(advertiserId), service_type: 'AUCTION', report_type: 'BASIC', data_level: 'AUCTION_CAMPAIGN', dimensions: ['campaign_id', 'stat_time_day'], metrics: ['campaign_name', 'impressions', 'reach', 'clicks', 'likes', 'comments', 'shares'], start_date: start, end_date: end, page: 1, page_size: 200 };
+    const params = new URLSearchParams({ ...query, dimensions: JSON.stringify(query.dimensions), metrics: JSON.stringify(query.metrics), page: '1', page_size: '200' });
+    const headers = { 'Access-Token': auth.access_token, 'Content-Type': 'application/json' };
+    let r = await fetch(endpoint + '?' + params.toString(), { headers });
+    let j = await r.json();
+    // Some TikTok accounts still expose the same v1.3 report as POST.
+    if (!r.ok || String(j.code) !== '0') {
+      r = await fetch(endpoint, { method: 'POST', headers, body: JSON.stringify({ ...query, advertiser_ids: [String(advertiserId)] }) });
+      j = await r.json();
+    }
+    const rows = (j.data && (j.data.list || j.data.rows || j.data)) || [];
+    const needle = String(code || '').trim().toLowerCase(), needleFlat = needle.replace(/[^a-z0-9]/g, '');
+    const flat = Array.isArray(rows) ? rows.map(x => ({ ...x, ...(x.metrics || {}), ...(x.dimensions || {}) })) : [];
+    const hit = flat.filter(x => [x.campaign_name, x.campaignName, x.campaign_id, x.campaignId, x.adgroup_name, x.adgroupName].some(v => { const s = String(v || '').toLowerCase(); return s.includes(needle) || (needleFlat && s.replace(/[^a-z0-9]/g, '').includes(needleFlat)); }));
+    if (!r.ok || String(j.code) !== '0') d = { status: 'error', reason: String(j.message || j.msg || 'TikTok report request failed').slice(0, 180) };
     else if (!hit.length) d = { status: 'pending' };
-    else { d = { status: 'ok', reach: 0, impressions: 0, clicks: 0, messages: 0, reactions: 0, comments: 0, shares: 0, saves: 0, pageLikes: 0, engagement: 0, linkClicks: 0, videoViews: 0, acts: {} }; for (const x of hit) { d.impressions += +x.impressions || 0; d.reach += +x.reach || 0; d.clicks += +x.clicks || 0; d.videoViews += +x.video_views || 0; d.reactions += +x.likes || 0; d.comments += +x.comments || 0; d.shares += +x.shares || 0; } }
+    else { d = { status: 'ok', reach: 0, impressions: 0, clicks: 0, messages: 0, reactions: 0, comments: 0, shares: 0, saves: 0, pageLikes: 0, engagement: 0, linkClicks: 0, videoViews: 0, acts: {} }; for (const x of hit) { d.impressions += +x.impressions || 0; d.reach += +x.reach || 0; d.clicks += +x.clicks || 0; d.videoViews += (+x.video_play_actions || 0) + (+x.video_views || 0); d.reactions += +x.likes || 0; d.comments += +x.comments || 0; d.shares += +x.shares || 0; } }
   } catch (e) { d = { status: 'error' }; }
   await rc('SET', ck, JSON.stringify(d), 'EX', d.status === 'error' ? 60 : 600); return d;
 }
@@ -310,9 +322,9 @@ async function handle(b, req) {
     if (a === 'ostatus') {
       const raw = await rc('GET', 'ord:' + S(b.id, 30)); if (!raw) return err('bad');
       const o = JSON.parse(raw); let st = ['new', 'ok', 'act', 'fin', 'x', 'ns'].includes(b.st) ? b.st : 'new';
-      // TikTok sponsorships are live as soon as the admin approves them.
-      // Keeping them in "ok" leaves customers stuck on the review message.
-      if (st === 'ok' && (o.p === 'tb' || o.p === 'tp')) st = 'act';
+      // Approval is not the same as activation.  The customer must stay in
+      // the approved state until the first real audience event is received.
+      if (st === 'act' && o.st === 'new') st = 'ok';
       const d0 = dayOf(o.at);
       if (isC(st) && !o.code && ['fb', 'ig', 'tb', 'tp'].includes(o.p)) {
         let code; do { code = 'KA-' + rnd(3).toUpperCase().slice(0, 6); } while (await rc('GET', 'oc:' + code));
@@ -393,10 +405,23 @@ async function handle(b, req) {
   if (a === 'mydata') {
     const ids = (await rc('LRANGE', 'uo:' + un, 0, 4999)) || [];
     const recs = ids.length ? (await rc('MGET', ...ids.map(i => 'ord:' + i))).map(J).filter(Boolean).reverse() : [];
-    const AD = env('META_AD_ACCOUNT'), TK = env('META_TOKEN'), savedTT = J(await rc('GET', 'tiktok:auth')), TT = savedTT || { access_token: env('TIKTOK_REPORT_TOKEN') || env('TIKTOK_ACCESS_TOKEN'), advertiser_ids: [env('TIKTOK_ADVERTISER_ID')] };
+    const AD = env('META_AD_ACCOUNT'), TK = env('META_TOKEN'), savedTT = J(await rc('GET', 'tiktok:auth'));
+    const ttToken = (savedTT && savedTT.access_token) || env('TIKTOK_REPORT_TOKEN') || env('TIKTOK_ACCESS_TOKEN');
+    const ttAdvertiser = (savedTT && (savedTT.advertiser_ids && savedTT.advertiser_ids[0] || savedTT.advertiser_id || savedTT.advertiserId)) || env('TIKTOK_ADVERTISER_ID');
+    const TT = ttToken && ttAdvertiser ? { access_token: ttToken, advertiser_ids: [ttAdvertiser] } : null;
+    const hasAudience = x => !!(x && x.status === 'ok' && (
+      (+x.reach || 0) > 0 || (+x.impressions || 0) > 0 || (+x.clicks || 0) > 0 ||
+      (+x.videoViews || 0) > 0 || (+x.reactions || 0) > 0 || (+x.comments || 0) > 0 ||
+      (+x.shares || 0) > 0 || (+x.messages || 0) > 0 || (+x.pageLikes || 0) > 0
+    ));
     const rows = await Promise.all(recs.map(async (o, i) => {
-      if ((o.p === 'tb' || o.p === 'tp') && o.st === 'ok') { o.st = 'act'; await rc('SET', 'ord:' + o.id, JSON.stringify(o)); }
       let data = o.data || null;
+      // Repair older records that were marked active merely because they were
+      // approved before the audience-event check was added.
+      if ((o.p === 'tb' || o.p === 'tp') && o.st === 'act' && !hasAudience(data)) {
+        o.st = 'ok'; o.actAt = null;
+        await rc('SET', 'ord:' + o.id, JSON.stringify(o));
+      }
       if (((AD && TK && o.p !== 'tb') || (TT && o.p === 'tb')) && o.code && o.st !== 'x' && o.st !== 'ns' && i < 15) {
         const now = Date.now(), days = Math.max(1, parseInt(o.dy, 10) || 1), activeAt = Number(o.actAt || o.at || now), endAt = activeAt + days * 86400000;
         const from = new Date(activeAt).toISOString().slice(0, 10), to = new Date(Math.min(Date.now(), endAt)).toISOString().slice(0, 10);
@@ -406,9 +431,11 @@ async function handle(b, req) {
           await rp([['LPUSH', 'nt:' + o.owner, JSON.stringify({ at: Date.now(), code: o.code, pg: o.pg, pn: o.pn, st: 'fin' })], ['LTRIM', 'nt:' + o.owner, 0, 49], ['INCR', 'ntu:' + o.owner]]);
           await rc('SET', 'ord:' + o.id, JSON.stringify(o));
         }
+        // Save fresh reporting data, but activate only after a non-zero
+        // audience metric proves that the sponsorship has actually started.
         if (fresh && fresh.status === 'ok') {
           const changed = JSON.stringify(o.data || null) !== JSON.stringify(fresh); o.data = fresh;
-          const firstActive = o.owner && await rc('SETNX', 'meta:act:' + o.id, '1');
+          const firstActive = hasAudience(fresh) && o.owner && await rc('SETNX', 'meta:act:' + o.id, '1');
           if (firstActive) {
             o.st = 'act'; o.actAt = Date.now();
             await rp([['LPUSH', 'nt:' + o.owner, JSON.stringify({ at: Date.now(), code: o.code, pg: o.pg, pn: o.pn, st: 'act' })], ['LTRIM', 'nt:' + o.owner, 0, 49], ['INCR', 'ntu:' + o.owner]]);
